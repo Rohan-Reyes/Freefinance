@@ -1,10 +1,10 @@
-import { store, api } from './store.js?v=19';
-import { PAGES, NAV, NAV_GROUPS } from './pages.js?v=19';
-import { esc, toast, viewPrefs, fmtDateTime, applyTheme } from './ui.js?v=19';
-import { lock, showLockScreen } from './security.js?v=19';
-import { hydratePhotos, viewPhoto } from './images.js?v=19';
-import { renderLanding } from './landing.js?v=19';
-import { svg } from './icons.js?v=19';
+import { store, api } from './store.js?v=22';
+import { PAGES, NAV, NAV_GROUPS } from './pages.js?v=22';
+import { esc, toast, viewPrefs, fmtDateTime, applyTheme } from './ui.js?v=22';
+import { lock, showLockScreen } from './security.js?v=22';
+import { hydratePhotos, viewPhoto } from './images.js?v=22';
+import { renderLanding } from './landing.js?v=22';
+import { svg } from './icons.js?v=22';
 
 const app = document.getElementById('app');
 applyTheme();
@@ -42,11 +42,13 @@ function shell() {
       <a class="brand" href="#/dashboard"><span class="logo"></span><div><strong>My Finance</strong><small id="who"></small></div></a>
       <nav id="nav">${NAV_GROUPS.map(([title, items]) => `<div class="nav-group"><span class="nav-title">${title}</span>${items.map(navLink).join('')}</div>`).join('')}</nav>
       <div class="side-foot">
+        <button class="btn ghost small lock-btn" id="privacyBtn" data-action-global="privacy"></button>
         <button class="btn ghost small lock-btn" id="lockBtn" data-action-global="lock" hidden>${svg('lock')}Lock now</button>
         <button class="sync-pill" id="syncPill" data-action-global="sync" title="Sync now"></button>
       </div>
     </aside>
     <header class="topbar"><a class="brand" href="#/dashboard"><span class="logo"></span></a><strong id="topTitle"></strong>
+      <button class="sync-dot" id="privacyDot" data-action-global="privacy" aria-label="Toggle privacy mode"></button>
       <button class="sync-dot" id="syncDot" data-action-global="sync" aria-label="Sync now"></button></header>
     <main id="main" tabindex="-1"></main>
     <nav class="bottom-nav">${NAV.filter(([k]) => MOBILE_TABS.includes(k)).map(([k, ico, label]) => `<a href="#/${k}" data-nav="${k}"><span>${ico}</span><small>${label}</small></a>`).join('')}
@@ -79,7 +81,16 @@ function render() {
   const tt = document.getElementById('topTitle'); if (tt) tt.textContent = page.title;
   document.getElementById('moreBtn')?.classList.toggle('on', !MOBILE_TABS.includes(r.navKey));
   if (filterKey) { const el = main.querySelector(`[data-filter="${filterKey}"]`); if (el) { el.focus(); try { el.setSelectionRange(caret, caret); } catch { /* not a text input */ } } }
+  renderPrivacyToggle();
   renderSyncPill();
+}
+function renderPrivacyToggle() {
+  const hidden = viewPrefs.get('hideMoney', false);
+  const label = hidden ? 'Show amounts' : 'Hide amounts';
+  const pb = document.getElementById('privacyBtn');
+  if (pb) { pb.innerHTML = `${svg(hidden ? 'eyeOff' : 'eye')}${label}`; pb.setAttribute('aria-pressed', String(hidden)); pb.title = 'Toggle asterisk privacy mode'; }
+  const pd = document.getElementById('privacyDot');
+  if (pd) { pd.className = `sync-dot${hidden ? ' on' : ''}`; pd.innerHTML = svg(hidden ? 'eyeOff' : 'eye'); pd.title = label; pd.setAttribute('aria-label', label); pd.setAttribute('aria-pressed', String(hidden)); }
 }
 function renderSyncPill() {
   const pill = document.getElementById('syncPill'); if (!pill) return;
@@ -100,7 +111,8 @@ document.addEventListener('click', async (e) => {
   const g = e.target.closest('[data-action-global]');
   if (g) {
     if (g.dataset.actionGlobal === 'sync') store.sync().then(() => toast('Synced')).catch((x) => toast(x.message, 'err'));
-    if (g.dataset.actionGlobal === 'add') { toggleMore(false); (await import('./pages.js?v=19')).openTxForm(null); }
+    if (g.dataset.actionGlobal === 'privacy') { viewPrefs.set('hideMoney', !viewPrefs.get('hideMoney', false)); store.emit(); }
+    if (g.dataset.actionGlobal === 'add') { toggleMore(false); (await import('./pages.js?v=22')).openTxForm(null); }
     if (g.dataset.actionGlobal === 'lock') lock.lockNow();
     if (g.dataset.actionGlobal === 'more') toggleMore(document.getElementById('moreSheet')?.hidden);
     return;
@@ -156,7 +168,7 @@ async function start() {
   await store.load();
   applyTheme();
   let queued = false;
-  import('./logic.js?v=19').then((L) => { L.refreshLiveRates(); setInterval(() => L.refreshLiveRates(), 3600 * 1000); });
+  import('./logic.js?v=22').then((L) => { L.refreshLiveRates(); setInterval(() => L.refreshLiveRates(), 3600 * 1000); });
   // Re-render only when data changed; sync status updates just the sync indicators.
   let renderedVersion = -1, renderedHash = '';
   const schedule = (force = false) => {

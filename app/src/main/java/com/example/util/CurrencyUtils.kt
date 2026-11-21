@@ -108,10 +108,10 @@ object CurrencyUtils {
 
     /**
      * Formats an amount with the exact currency symbol and decimal precision from java.util.Currency.
-     * Supports masking with asterisks (e.g., ₱**** or $**** or ****) when hideMoney is enabled.
-     * E.g. 1250.50 with PHP -> "₱1,250.50" (or "₱****" if hidden)
-     * E.g. 1250.50 with USD -> "$1,250.50" (or "$****" if hidden)
-     * E.g. -200 with EUR -> "-€200.00"
+     * Supports masking digits with asterisks (e.g., ₱*,***.** or $*,***.**) when hideMoney is enabled.
+     * E.g. 1250.50 with PHP -> "₱1,250.50" (or "₱*,***.**" if hidden)
+     * E.g. 1250.50 with USD -> "$1,250.50" (or "$*,***.**" if hidden)
+     * E.g. -200 with EUR -> "-€200.00" (or "-€***.**" if hidden)
      */
     fun formatCurrency(
         amount: Double,
@@ -122,15 +122,6 @@ object CurrencyUtils {
     ): String {
         val code = currencyCode.uppercase().trim()
         val symbol = if (showSymbol) getSymbol(code) else ""
-        if (hideMoney) {
-            val mask = "****"
-            return when {
-                includeCode && symbol.isNotEmpty() -> "$symbol$mask $code"
-                includeCode -> "$mask $code"
-                symbol.isNotEmpty() -> "$symbol$mask"
-                else -> mask
-            }
-        }
 
         val isNegative = amount < 0
         val absAmount = kotlin.math.abs(amount)
@@ -156,12 +147,13 @@ object CurrencyUtils {
 
         val formatter = DecimalFormat(pattern, symbols)
         val formattedNumber = formatter.format(absAmount)
+        val displayNumber = if (hideMoney) formattedNumber.replace(Regex("\\d"), "*") else formattedNumber
 
         val prefix = if (isNegative) "-$symbol" else symbol
         return if (includeCode) {
-            "$prefix$formattedNumber $code"
+            "$prefix$displayNumber $code"
         } else {
-            "$prefix$formattedNumber"
+            "$prefix$displayNumber"
         }
     }
 

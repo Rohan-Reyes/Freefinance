@@ -1,15 +1,15 @@
 // Page renderers + actions. Each page: { title, render(params) -> html, actions: { name(el, params) } }
-import { store } from './store.js?v=19';
-import * as L from './logic.js?v=19';
-import { lock, askPin, choosePin, TIMEOUT_OPTIONS } from './security.js?v=19';
-import { uploadPhoto, hydratePhotos, isSha, exportPhotos, importPhotos } from './images.js?v=19';
-import { BANKS, bankFor } from './banks.js?v=19';
-import { detectBrand, brandMark, networkMark, logoSha } from './brands.js?v=19';
-import { svg } from './icons.js?v=19';
+import { store } from './store.js?v=22';
+import * as L from './logic.js?v=22';
+import { lock, askPin, choosePin, TIMEOUT_OPTIONS } from './security.js?v=22';
+import { uploadPhoto, hydratePhotos, isSha, exportPhotos, importPhotos } from './images.js?v=22';
+import { BANKS, bankFor } from './banks.js?v=22';
+import { detectBrand, brandMark, networkMark, logoSha } from './brands.js?v=22';
+import { svg } from './icons.js?v=22';
 import {
   esc, money, fmtDate, fmtDateTime, argbToCss, toast, modal, confirmDialog, formModal, formHTML, readForm,
   lineChart, barPairs, donut, progressBar, viewPrefs, undo, celebrate, PALETTES, HERO_STYLES, applyTheme, THEME_MODES, themePrefs,
-} from './ui.js?v=19';
+} from './ui.js?v=22';
 
 // ---------------------------------------------------------------- shared helpers
 const sortByName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''));
@@ -208,13 +208,14 @@ function dashLayout() {
 const dashboard = {
   title: 'Dashboard',
   render() {
-    const inclAssets = viewPrefs.get('includeAssets', false), nw = L.netWorth(inclAssets), b = L.base();
+    const inclAssets = viewPrefs.get('includeAssets', false), hideMoney = viewPrefs.get('hideMoney', false), nw = L.netWorth(inclAssets), b = L.base();
     const { order, hidden } = dashLayout(), byId = Object.fromEntries(DASH_CARDS.map((c) => [c[0], c]));
     const m = L.moneyFlow(monthStart());
     return `
     <section class="hero">
       <div class="hero-top"><span class="eyebrow">${inclAssets ? 'Net worth' : 'Liquid funds'} · ${esc(b)}</span>
         <div class="hero-tools"><label class="switch" title="Net worth adds savings and assets to your liquid funds"><input type="checkbox" data-action="toggleAssets" ${inclAssets ? 'checked' : ''}><span>Net worth</span></label>
+        <button type="button" class="hero-icon${hideMoney ? ' on' : ''}" data-action="togglePrivacy" title="${hideMoney ? 'Show balances' : 'Hide balances (asterisk privacy mode)'}" aria-label="${hideMoney ? 'Show balances' : 'Hide balances'}" aria-pressed="${hideMoney}">${svg(hideMoney ? 'eyeOff' : 'eye')}</button>
         <a class="hero-icon" href="#/customize" title="Customize dashboard" aria-label="Customize dashboard">${svg('tune')}</a></div></div>
       <h1 class="hero-num">${money(nw.total)}</h1>
       <div class="hero-stats">${inclAssets ? `<span><small>Liquid</small>${money(nw.liquid)}</span>` : ''}<span><small>Savings</small>${money(nw.savings)}</span><span><small>Assets</small>${money(nw.assets)}</span>
@@ -231,6 +232,7 @@ const dashboard = {
   actions: {
     quick: (el) => openTxForm(null, { type: el.dataset.type }),
     toggleAssets: (el) => { viewPrefs.set('includeAssets', el.checked); store.emit(); },
+    togglePrivacy: () => { viewPrefs.set('hideMoney', !viewPrefs.get('hideMoney', false)); store.emit(); },
     editTx: (el) => openTxForm(store.get('transactions', el.dataset.id)),
     undo: () => { undo.perform(); store.emit(); },
   },
@@ -926,7 +928,7 @@ const settings = {
         <label class="field"><span>Base currency (synced to all devices)</span><select data-action-change="baseCurrency">${L.CURRENCIES.map((c) => `<option value="${c.code}" ${c.code === L.base() ? 'selected' : ''}>${c.code} — ${esc(c.name)}</option>`).join('')}</select></label>
         <label class="field"><span>Theme mode (synced with your phone)</span><select data-action-change="theme">${THEME_MODES.map(([v, l]) => `<option value="${v}" ${v === theme.mode ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="check"><input type="checkbox" data-action-change="includeAssets" ${viewPrefs.get('includeAssets', false) ? 'checked' : ''}> Include assets in hero total</label>
-        <label class="check"><input type="checkbox" data-action-change="hideMoney" ${viewPrefs.get('hideMoney', false) ? 'checked' : ''}> Hide amounts (privacy mask)</label>
+        <label class="check"><input type="checkbox" data-action-change="hideMoney" ${viewPrefs.get('hideMoney', false) ? 'checked' : ''}> Hide amounts (asterisk privacy mask: *,***.**)</label>
         <a class="btn" href="#/customize">${svg('tune')}Customize dashboard cards</a></div>
       <div class="card span2"><h3>Theme palette <small class="muted">· synced with your phone</small></h3>${theme.preset === 'MATERIAL_YOU' ? '<p class="muted">Your phone uses Material You (wallpaper colours); the web shows Emerald Aurora for it.</p>' : ''}<div class="swatches">${PALETTES.map(([k, l, d]) => `<button class="swatch ${theme.preset === k ? 'on' : ''}" data-action="palette" data-k="${k}" data-hero="${PALETTES.find((p) => p[0] === k)[3]}"><i class="pal-${k}"></i><strong>${esc(l)}</strong><small>${esc(d)}</small></button>`).join('')}</div>
         <h3>Hero card atmosphere</h3><div class="swatches">${HERO_STYLES.map(([k, l]) => `<button class="swatch ${theme.hero === k ? 'on' : ''}" data-action="hero" data-k="${k}"><i class="hero-sw-${k}"></i><strong>${esc(l)}</strong></button>`).join('')}</div>
@@ -953,7 +955,7 @@ const settings = {
     </div>`;
   },
   async loadServerInfo() {
-    const { api } = await import('./store.js?v=19');
+    const { api } = await import('./store.js?v=22');
     const tok = store.auth.token;
     try {
       const [status, me] = await Promise.all([api('/api/status'), api('/api/me', { token: tok })]);
@@ -963,7 +965,7 @@ const settings = {
     store.emit();
   },
   async loadDevices() {
-    try { const { api } = await import('./store.js?v=19'); devicesCache = await api('/api/devices', { token: store.auth.token }); store.emit(); } catch { devicesCache = { devices: [], current: 0 }; }
+    try { const { api } = await import('./store.js?v=22'); devicesCache = await api('/api/devices', { token: store.auth.token }); store.emit(); } catch { devicesCache = { devices: [], current: 0 }; }
   },
   actions: {
     palette: (el) => { store.setPrefs({ app_theme_preset: el.dataset.k, hero_background_style: el.dataset.hero }); applyTheme(); },
@@ -984,10 +986,10 @@ const settings = {
     editRate: (el) => { const r = store.get('exchange_rates', el.dataset.id); return formModal(`1 ${r.from_currency} = ? ${r.to_currency}`, [{ key: 'rate', label: 'Rate', type: 'number', required: true }], r, { onSubmit: (v) => { if (!(v.rate > 0)) throw new Error('Rate must be positive'); store.update('exchange_rates', r.id, { rate: v.rate, last_updated: Date.now() }); toast('Rate updated'); } }); },
     refreshRates: async () => { toast((await L.refreshLiveRates(true)) ? 'Live rates updated' : 'Could not refresh rates'); },
     delRate: async (el) => { if (await confirmDialog('Delete rate?', 'Conversions will use live market rates.')) store.remove('exchange_rates', el.dataset.id); },
-    newInvite: async () => { const { api } = await import('./store.js?v=19'); const r = await api('/api/admin/invite', { method: 'POST', body: {}, token: store.auth.token }); serverInfo = { ...serverInfo, invite: r }; toast('New invite code created'); store.emit(); },
-    closeInvite: async () => { if (!(await confirmDialog('Close sign-up?', 'The current invite code stops working. Existing accounts are not affected.', 'Close sign-up', 'danger'))) return; const { api } = await import('./store.js?v=19'); const r = await api('/api/admin/invite', { method: 'POST', body: { disable: true }, token: store.auth.token }); serverInfo = { ...serverInfo, invite: r }; toast('Sign-up closed'); store.emit(); },
-    revoke: async (el) => { if (await confirmDialog('Sign out that device?', 'It will need the password to sync again.', 'Sign out', 'danger')) { const { api } = await import('./store.js?v=19'); await api(`/api/devices/${el.dataset.id}`, { method: 'DELETE', token: store.auth.token }); devicesCache = null; toast('Device signed out'); store.emit(); } },
-    changePassword: async () => { const { api } = await import('./store.js?v=19'); return formModal('Change password', [{ key: 'currentPassword', label: 'Current password', type: 'password', required: true, autocomplete: 'current-password' }, { key: 'newPassword', label: 'New password (10+ characters)', type: 'password', required: true, autocomplete: 'new-password' }], {}, { onSubmit: async (v) => { const r = await api('/api/password', { method: 'POST', body: v, token: store.auth.token }); toast(r.signedOut ? `Password changed. ${r.signedOut} other device(s) signed out.` : 'Password changed'); devicesCache = null; } }); },
+    newInvite: async () => { const { api } = await import('./store.js?v=22'); const r = await api('/api/admin/invite', { method: 'POST', body: {}, token: store.auth.token }); serverInfo = { ...serverInfo, invite: r }; toast('New invite code created'); store.emit(); },
+    closeInvite: async () => { if (!(await confirmDialog('Close sign-up?', 'The current invite code stops working. Existing accounts are not affected.', 'Close sign-up', 'danger'))) return; const { api } = await import('./store.js?v=22'); const r = await api('/api/admin/invite', { method: 'POST', body: { disable: true }, token: store.auth.token }); serverInfo = { ...serverInfo, invite: r }; toast('Sign-up closed'); store.emit(); },
+    revoke: async (el) => { if (await confirmDialog('Sign out that device?', 'It will need the password to sync again.', 'Sign out', 'danger')) { const { api } = await import('./store.js?v=22'); await api(`/api/devices/${el.dataset.id}`, { method: 'DELETE', token: store.auth.token }); devicesCache = null; toast('Device signed out'); store.emit(); } },
+    changePassword: async () => { const { api } = await import('./store.js?v=22'); return formModal('Change password', [{ key: 'currentPassword', label: 'Current password', type: 'password', required: true, autocomplete: 'current-password' }, { key: 'newPassword', label: 'New password (10+ characters)', type: 'password', required: true, autocomplete: 'new-password' }], {}, { onSubmit: async (v) => { const r = await api('/api/password', { method: 'POST', body: v, token: store.auth.token }); toast(r.signedOut ? `Password changed. ${r.signedOut} other device(s) signed out.` : 'Password changed'); devicesCache = null; } }); },
     exportJson: async () => {
       toast('Preparing backup…');
       const tables = Object.fromEntries(Object.keys(store.tables).map((t) => [t, store.all(t)]));

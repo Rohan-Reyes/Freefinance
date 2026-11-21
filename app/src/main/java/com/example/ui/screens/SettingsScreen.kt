@@ -409,7 +409,7 @@ fun SettingsScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = if (hideMoney) "Balances masked with asterisks (***)" else "Exact balances visible on screen",
+                                        text = if (hideMoney) "Balances masked with asterisks (*,***.**)" else "Exact balances visible on screen",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

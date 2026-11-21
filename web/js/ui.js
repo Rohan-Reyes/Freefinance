@@ -1,7 +1,7 @@
 // UI helpers: escaping, formatting, modals/forms, toasts, small SVG charts.
-import { symbol, base } from './logic.js?v=19';
-import { store } from './store.js?v=19';
-import { svg } from './icons.js?v=19';
+import { symbol, base } from './logic.js?v=22';
+import { store } from './store.js?v=22';
+import { svg } from './icons.js?v=22';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -17,11 +17,11 @@ export const viewPrefs = {
 };
 
 export function money(amount, currency = base(), { sign = false, hideable = true } = {}) {
-  if (hideable && viewPrefs.get('hideMoney', false)) return `${symbol(currency)}••••`;
   const n = Number(amount) || 0;
   const s = NUM.format(Math.abs(n));
   const pre = n < 0 ? '−' : sign && n > 0 ? '+' : '';
-  return `${pre}${symbol(currency)}${s}`;
+  const body = hideable && viewPrefs.get('hideMoney', false) ? s.replace(/\d/g, '*') : s;
+  return `${pre}${symbol(currency)}${body}`;
 }
 // Intl formatters are costly to create, so they are built once and reused.
 const NUM = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
