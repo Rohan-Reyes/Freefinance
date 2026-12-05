@@ -1,15 +1,15 @@
 // Page renderers + actions. Each page: { title, render(params) -> html, actions: { name(el, params) } }
-import { store } from './store.js?v=22';
-import * as L from './logic.js?v=22';
-import { lock, askPin, choosePin, TIMEOUT_OPTIONS } from './security.js?v=22';
-import { uploadPhoto, hydratePhotos, isSha, exportPhotos, importPhotos } from './images.js?v=22';
-import { BANKS, bankFor } from './banks.js?v=22';
-import { detectBrand, brandMark, networkMark, logoSha } from './brands.js?v=22';
-import { svg } from './icons.js?v=22';
+import { store } from './store.js?v=23';
+import * as L from './logic.js?v=23';
+import { lock, askPin, choosePin, TIMEOUT_OPTIONS } from './security.js?v=23';
+import { uploadPhoto, hydratePhotos, isSha, exportPhotos, importPhotos } from './images.js?v=23';
+import { BANKS, bankFor } from './banks.js?v=23';
+import { detectBrand, brandMark, networkMark, logoSha } from './brands.js?v=23';
+import { svg } from './icons.js?v=23';
 import {
   esc, money, fmtDate, fmtDateTime, argbToCss, toast, modal, confirmDialog, formModal, formHTML, readForm,
   lineChart, barPairs, donut, progressBar, viewPrefs, undo, celebrate, PALETTES, HERO_STYLES, applyTheme, THEME_MODES, themePrefs,
-} from './ui.js?v=22';
+} from './ui.js?v=23';
 
 // ---------------------------------------------------------------- shared helpers
 const sortByName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''));
@@ -949,13 +949,13 @@ const settings = {
       <div class="card"><h3>Devices</h3><div class="list">${devicesCache ? devicesCache.devices.map((d) => `<div class="mini-row"><span>${esc(d.name || 'Device')} #${d.device_no}${d.device_no === devicesCache.current ? ' <small class="badge">this one</small>' : ''}<br>
         <small class="muted">${d.revoked ? 'Signed out' : 'Last seen ' + fmtDateTime(d.last_seen)}</small></span>${!d.revoked && d.device_no !== devicesCache.current ? `<button class="btn small ghost danger" data-action="revoke" data-id="${d.device_no}">Sign out</button>` : ''}</div>`).join('') : '<p class="muted">Loading…</p>'}</div></div>
       <div class="card"><h3>Security & data</h3>
-        <div class="row"><button class="btn" data-action="changePassword">Change password</button><button class="btn" data-action="exportJson">Export JSON</button><button class="btn" data-action="exportCsv">Export CSV</button><label class="btn">Import JSON…<input type="file" accept=".json,application/json" data-action-change="importFile" hidden></label></div>
+        <div class="row"><button class="btn" data-action="changePassword">Change password</button>${serverInfo?.me?.admin ? '<button class="btn" data-action="resetCode">Create reset code</button>' : '<button class="btn danger ghost" data-action="deleteMyAccount">Delete account</button>'}<button class="btn" data-action="exportJson">Export JSON</button><button class="btn" data-action="exportCsv">Export CSV</button><label class="btn">Import JSON…<input type="file" accept=".json,application/json" data-action-change="importFile" hidden></label></div>
         <p class="muted">Import accepts the phone app's JSON backup or this web app's export.</p>
         <p class="muted">JSON export contains every record (including card numbers) — store it safely.</p></div>
     </div>`;
   },
   async loadServerInfo() {
-    const { api } = await import('./store.js?v=22');
+    const { api } = await import('./store.js?v=23');
     const tok = store.auth.token;
     try {
       const [status, me] = await Promise.all([api('/api/status'), api('/api/me', { token: tok })]);
@@ -965,7 +965,7 @@ const settings = {
     store.emit();
   },
   async loadDevices() {
-    try { const { api } = await import('./store.js?v=22'); devicesCache = await api('/api/devices', { token: store.auth.token }); store.emit(); } catch { devicesCache = { devices: [], current: 0 }; }
+    try { const { api } = await import('./store.js?v=23'); devicesCache = await api('/api/devices', { token: store.auth.token }); store.emit(); } catch { devicesCache = { devices: [], current: 0 }; }
   },
   actions: {
     palette: (el) => { store.setPrefs({ app_theme_preset: el.dataset.k, hero_background_style: el.dataset.hero }); applyTheme(); },
@@ -986,10 +986,12 @@ const settings = {
     editRate: (el) => { const r = store.get('exchange_rates', el.dataset.id); return formModal(`1 ${r.from_currency} = ? ${r.to_currency}`, [{ key: 'rate', label: 'Rate', type: 'number', required: true }], r, { onSubmit: (v) => { if (!(v.rate > 0)) throw new Error('Rate must be positive'); store.update('exchange_rates', r.id, { rate: v.rate, last_updated: Date.now() }); toast('Rate updated'); } }); },
     refreshRates: async () => { toast((await L.refreshLiveRates(true)) ? 'Live rates updated' : 'Could not refresh rates'); },
     delRate: async (el) => { if (await confirmDialog('Delete rate?', 'Conversions will use live market rates.')) store.remove('exchange_rates', el.dataset.id); },
-    newInvite: async () => { const { api } = await import('./store.js?v=22'); const r = await api('/api/admin/invite', { method: 'POST', body: {}, token: store.auth.token }); serverInfo = { ...serverInfo, invite: r }; toast('New invite code created'); store.emit(); },
-    closeInvite: async () => { if (!(await confirmDialog('Close sign-up?', 'The current invite code stops working. Existing accounts are not affected.', 'Close sign-up', 'danger'))) return; const { api } = await import('./store.js?v=22'); const r = await api('/api/admin/invite', { method: 'POST', body: { disable: true }, token: store.auth.token }); serverInfo = { ...serverInfo, invite: r }; toast('Sign-up closed'); store.emit(); },
-    revoke: async (el) => { if (await confirmDialog('Sign out that device?', 'It will need the password to sync again.', 'Sign out', 'danger')) { const { api } = await import('./store.js?v=22'); await api(`/api/devices/${el.dataset.id}`, { method: 'DELETE', token: store.auth.token }); devicesCache = null; toast('Device signed out'); store.emit(); } },
-    changePassword: async () => { const { api } = await import('./store.js?v=22'); return formModal('Change password', [{ key: 'currentPassword', label: 'Current password', type: 'password', required: true, autocomplete: 'current-password' }, { key: 'newPassword', label: 'New password (10+ characters)', type: 'password', required: true, autocomplete: 'new-password' }], {}, { onSubmit: async (v) => { const r = await api('/api/password', { method: 'POST', body: v, token: store.auth.token }); toast(r.signedOut ? `Password changed. ${r.signedOut} other device(s) signed out.` : 'Password changed'); devicesCache = null; } }); },
+    newInvite: async () => { const { api } = await import('./store.js?v=23'); const r = await api('/api/admin/invite', { method: 'POST', body: {}, token: store.auth.token }); serverInfo = { ...serverInfo, invite: r }; toast('New invite code created'); store.emit(); },
+    closeInvite: async () => { if (!(await confirmDialog('Close sign-up?', 'The current invite code stops working. Existing accounts are not affected.', 'Close sign-up', 'danger'))) return; const { api } = await import('./store.js?v=23'); const r = await api('/api/admin/invite', { method: 'POST', body: { disable: true }, token: store.auth.token }); serverInfo = { ...serverInfo, invite: r }; toast('Sign-up closed'); store.emit(); },
+    revoke: async (el) => { if (await confirmDialog('Sign out that device?', 'It will need the password to sync again.', 'Sign out', 'danger')) { const { api } = await import('./store.js?v=23'); await api(`/api/devices/${el.dataset.id}`, { method: 'DELETE', token: store.auth.token }); devicesCache = null; toast('Device signed out'); store.emit(); } },
+    resetCode: async () => { const { api } = await import('./store.js?v=23'); return formModal('Create password reset code', [{ key: 'username', label: 'Username', type: 'text', required: true, autocomplete: 'off' }], {}, { submitLabel: 'Create code', onSubmit: async (v) => { const r = await api('/api/admin/reset-code', { method: 'POST', body: v, token: store.auth.token }); await navigator.clipboard?.writeText(r.code).catch(() => {}); await confirmDialog(`Reset code for ${r.username}`, `${r.code} (copied). It works once, for 30 minutes.`, 'Done', 'primary'); } }); },
+    deleteMyAccount: async () => { const { api } = await import('./store.js?v=23'); if (!(await confirmDialog('Delete your account?', 'This permanently removes your account and all its data from the server. Export a JSON backup first if you want a copy.', 'Continue', 'danger'))) return; return formModal('Confirm account deletion', [{ key: 'password', label: 'Password', type: 'password', required: true, autocomplete: 'current-password' }], {}, { submitLabel: 'Delete permanently', onSubmit: async (v) => { await api('/api/account/delete', { method: 'POST', body: v, token: store.auth.token }); store.auth = null; localStorage.removeItem('ff_auth'); localStorage.removeItem('ff_last_device'); indexedDB.deleteDatabase('freefinance'); location.reload(); } }); },
+    changePassword: async () => { const { api } = await import('./store.js?v=23'); return formModal('Change password', [{ key: 'currentPassword', label: 'Current password', type: 'password', required: true, autocomplete: 'current-password' }, { key: 'newPassword', label: 'New password (10+ characters)', type: 'password', required: true, autocomplete: 'new-password' }], {}, { onSubmit: async (v) => { const r = await api('/api/password', { method: 'POST', body: v, token: store.auth.token }); toast(r.signedOut ? `Password changed. ${r.signedOut} other device(s) signed out.` : 'Password changed'); devicesCache = null; } }); },
     exportJson: async () => {
       toast('Preparing backup…');
       const tables = Object.fromEntries(Object.keys(store.tables).map((t) => [t, store.all(t)]));

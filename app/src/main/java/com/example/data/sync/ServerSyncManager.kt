@@ -98,8 +98,9 @@ class ServerSyncManager private constructor(context: Context) {
         private const val PREF_HERO_STYLE = "hero_background_style"
         /** JSON text { brandId: sha256 } of bank/e-wallet app icons uploaded from this phone, for the web app. */
         private const val PREF_LOGOS = "bank_logos"
+        private const val PREF_HIDE_MONEY = "hide_money"
         private const val LOGO_REFRESH_MS = 6 * 60 * 60 * 1000L
-        private val SYNCED_PREF_KEYS = listOf(PREF_CURRENCY, PREF_THEME_PRESET, PREF_THEME_MODE, PREF_HERO_STYLE, PREF_LOGOS)
+        private val SYNCED_PREF_KEYS = listOf(PREF_CURRENCY, PREF_THEME_PRESET, PREF_THEME_MODE, PREF_HERO_STYLE, PREF_LOGOS, PREF_HIDE_MONEY)
 
         /** Synced Room tables and the columns in each that hold row ids of other synced rows. */
         private val SYNCED_TABLES: Map<String, List<String>> = linkedMapOf(
@@ -202,9 +203,9 @@ class ServerSyncManager private constructor(context: Context) {
             sp.edit()
                 .putString("server_url", base)
                 .putString("username", res.optString("username", username.trim()))
-                .putString("token", res.getString("token"))
                 .putLong("device_no", deviceNo)
                 .apply()
+            storeToken(res.getString("token"))
             if (previousDevice != 0L && previousDevice != deviceNo) {
                 // Server assigned a different device number: local ids can't be trusted; start over.
                 sp.edit().putBoolean("initialized", false).putLong("cursor", 0L).apply()
@@ -258,7 +259,8 @@ class ServerSyncManager private constructor(context: Context) {
         stopObserving()
         removeTriggers()
         // Keep device_no so signing in again reuses this device's id range.
-        sp.edit().remove("token").putBoolean("initialized", false).putLong("cursor", 0L)
+        clearToken()
+        sp.edit().putBoolean("initialized", false).putLong("cursor", 0L)
             .remove("last_error").apply()
         publishState()
     }
@@ -276,7 +278,7 @@ class ServerSyncManager private constructor(context: Context) {
                 val msg = e.message ?: e.javaClass.simpleName
                 sp.edit().putString("last_error", msg).apply()
                 if (e is ServerSyncException && e.code == 401) {
-                    sp.edit().remove("token").apply()
+                    clearToken()
                 }
                 throw e
             } finally {
@@ -409,6 +411,7 @@ class ServerSyncManager private constructor(context: Context) {
         .put(PREF_THEME_MODE, userPrefs.appThemeMode.first().name)
         .put(PREF_HERO_STYLE, userPrefs.heroBackgroundStyle.first().name)
         .put(PREF_LOGOS, sp.getString("bank_logos_json", "{}"))
+        .put(PREF_HIDE_MONEY, userPrefs.hideMoney.first())
 
     /**
      * The web app can't see which apps are installed on the phone, so the phone uploads the real
@@ -480,8 +483,10 @@ class ServerSyncManager private constructor(context: Context) {
         str(PREF_THEME_PRESET)?.let { v -> AppThemePreset.entries.find { it.name == v }?.let { userPrefs.setAppThemePreset(it) } }
         str(PREF_THEME_MODE)?.let { v -> AppThemeMode.entries.find { it.name == v.uppercase() }?.let { userPrefs.setAppThemeMode(it) } }
         str(PREF_HERO_STYLE)?.let { v -> HeroBackgroundStyle.entries.find { it.name == v }?.let { userPrefs.setHeroBackgroundStyle(it) } }
+        (data.opt(PREF_HIDE_MONEY) as? Boolean)?.let { userPrefs.setHideMoney(it) }
         val snapshot = JSONObject()
         for (k in SYNCED_PREF_KEYS) {
+            if (k == PREF_HIDE_MONEY) { snapshot.put(k, data.opt(k) as? Boolean ?: JSONObject.NULL); continue }
             val v = str(k)?.let { if (k == PREF_THEME_MODE || k == PREF_CURRENCY) it.uppercase().trim() else it }
             snapshot.put(k, v ?: JSONObject.NULL)
         }
@@ -880,7 +885,23 @@ class ServerSyncManager private constructor(context: Context) {
     }
 
     private fun isReady(): Boolean = token() != null && sp.getBoolean("initialized", false)
-    private fun token(): String? = sp.getString("token", null)
+    /** The session token, kept encrypted with a hardware-backed key. Older plain copies are upgraded on first read. */
+    private fun token(): String? {
+        sp.getString("token_enc", null)?.let { return TokenVault.decrypt(it) }
+        val plain = sp.getString("token", null) ?: return null
+        storeToken(plain)
+        return plain
+    }
+
+    private fun storeToken(token: String) {
+        val sealed = TokenVault.encrypt(token)
+        // A device with a broken keystore keeps working with app-private storage rather than losing sync.
+        if (sealed != null) sp.edit().putString("token_enc", sealed).remove("token").apply()
+        else sp.edit().putString("token", token).remove("token_enc").apply()
+    }
+
+    private fun clearToken() { sp.edit().remove("token").remove("token_enc").apply() }
+
     private fun serverUrl(): String = sp.getString("server_url", DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL
 
     private fun normalizeUrl(raw: String): String {
@@ -916,7 +937,7 @@ class ServerSyncManager private constructor(context: Context) {
         if (prefsWatchJob?.isActive != true) {
             // A settings change (currency, theme) syncs a few seconds later, like a data change.
             prefsWatchJob = scope.launch {
-                combine(userPrefs.baseCurrency, userPrefs.appThemePreset, userPrefs.appThemeMode, userPrefs.heroBackgroundStyle) { a, b, c, d -> listOf<Any>(a, b, c, d) }
+                combine(userPrefs.baseCurrency, userPrefs.appThemePreset, userPrefs.appThemeMode, userPrefs.heroBackgroundStyle, userPrefs.hideMoney) { a, b, c, d, e -> listOf<Any>(a, b, c, d, e) }
                     .distinctUntilChanged().drop(1)
                     .collect { scheduleDebouncedSync() }
             }
@@ -948,7 +969,7 @@ class ServerSyncManager private constructor(context: Context) {
     } catch (_: Exception) { 0 }
 
     private fun readState() = ServerSyncState(
-        signedIn = sp.getString("token", null) != null,
+        signedIn = sp.contains("token_enc") || sp.contains("token"),
         initialized = sp.getBoolean("initialized", false),
         serverUrl = sp.getString("server_url", DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL,
         username = sp.getString("username", "") ?: "",

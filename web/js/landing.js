@@ -1,7 +1,7 @@
 // Public landing page (signed-out visitors), styled after aten-systems.site.
 // Personal finance manager on Android and the web; local-first with optional sync.
-import { api } from './store.js?v=22';
-import { esc } from './ui.js?v=22';
+import { api } from './store.js?v=23';
+import { esc } from './ui.js?v=23';
 
 const MAIN_SITE = 'https://aten-systems.site';
 const CONTACT = {
@@ -141,7 +141,7 @@ export async function renderLanding(app, { onSignedIn, browserName }) {
         <h2>Plan your month</h2>
         <label class="lp-field"><span>Monthly income</span><input id="lpIncome" type="number" inputmode="numeric" min="0" step="500" value="35000"></label>
         <div class="lp-presets" role="radiogroup" aria-label="Split">
-          ${[['50/30/20', 50, 30, 20], ['60/20/20', 60, 20, 20], ['70/20/10', 70, 20, 10]].map(([n, a1, b1, c1], i) => `<button type="button" role="radio" class="${i ? '' : 'on'}" data-split="${a1},${b1},${c1}">${n}</button>`).join('')}
+          ${[['50/30/20', 50, 30, 20], ['60/20/20', 60, 20, 20], ['70/20/10', 70, 20, 10]].map(([n, a1, b1, c1], i) => `<button type="button" role="radio" aria-checked="${i ? 'false' : 'true'}" class="${i ? '' : 'on'}" data-split="${a1},${b1},${c1}">${n}</button>`).join('')}
         </div>
       </div>
       <div class="lp-plan-out" id="lpPlanOut" aria-live="polite"></div>
@@ -262,7 +262,7 @@ function wireInteractions(root) {
   income.addEventListener('input', plan);
   root.querySelectorAll('.lp-presets button').forEach((b) => b.addEventListener('click', () => {
     split = b.dataset.split.split(',').map(Number);
-    root.querySelectorAll('.lp-presets button').forEach((x) => x.classList.toggle('on', x === b));
+    root.querySelectorAll('.lp-presets button').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
     plan();
   }));
   plan();
@@ -285,12 +285,13 @@ function wireForm(app, status, { onSignedIn, browserName }) {
   const form = app.querySelector('form'), err = form.querySelector('.form-error');
   const submitBtn = form.querySelector('button[type=submit]');
   const modes = status.needsSetup ? ['setup'] : ['signin', 'signup'];
+  const tabMode = (m) => (m === 'reset' ? 'signin' : m);
   let mode = (location.hash === '#lp-signup' || location.hash === '#/signup') && !status.needsSetup ? 'signup' : modes[0];
   const field = (name, label, type = 'text', ac = '', extra = '') =>
     `<label class="lp-field"><span>${label}</span><input name="${name}" type="${type}" ${ac ? `autocomplete="${ac}"` : ''} ${extra} required></label>`;
   const draw = () => {
     form.querySelector('.tabs').innerHTML = modes.length > 1
-      ? modes.map((m) => `<button type="button" class="tab ${m === mode ? 'on' : ''}" data-mode="${m}">${m === 'signin' ? 'Sign in' : 'Sign up'}</button>`).join('') : '';
+      ? modes.map((m) => `<button type="button" class="tab ${m === tabMode(mode) ? 'on' : ''}" data-mode="${m}">${m === 'signin' ? 'Sign in' : 'Sign up'}</button>`).join('') : '';
     const closed = mode === 'signup' && !status.signupOpen;
     const t = {
       setup: ['Set up My Finance', 'Enter your one-time setup code to create the first account.', 'Create account'],
@@ -298,6 +299,7 @@ function wireForm(app, status, { onSignedIn, browserName }) {
       signup: closed
         ? ['Sign-up is invite-only', 'Contact ATEN Systems to request an invite code.', 'Back to sign in']
         : ['Create your account', 'Enter the invite code you were given.', 'Create account'],
+      reset: ['Reset your password', 'Ask the server owner for a one-time reset code. It works for 30 minutes.', 'Set new password'],
     }[mode];
     form.querySelector('.form-title').textContent = t[0];
     form.querySelector('.form-sub').textContent = t[1];
@@ -306,9 +308,12 @@ function wireForm(app, status, { onSignedIn, browserName }) {
     form.querySelector('.fields').innerHTML = closed ? '' : (
       (mode === 'setup' ? field('setupCode', 'Setup code', 'text', 'one-time-code') : '')
       + (mode === 'signup' ? field('inviteCode', 'Invite code', 'text', 'off') : '')
+      + (mode === 'reset' ? field('code', 'Reset code', 'text', 'one-time-code') : '')
       + field('username', 'Username', 'text', 'username', 'minlength="3" maxlength="64" pattern="[A-Za-z0-9._@-]{3,64}"')
       + field('password', mode === 'signin' ? 'Password' : 'Password (10+ characters)', 'password', mode === 'signin' ? 'current-password' : 'new-password', mode === 'signin' ? '' : 'minlength="10"')
       + (mode !== 'signin' ? field('password2', 'Confirm password', 'password', 'new-password', 'minlength="10"') : '')
+      + (mode === 'signin' ? '<button type="button" class="lp-btn small ghost" data-mode="reset">Forgot password?</button>' : '')
+      + (mode === 'reset' ? '<button type="button" class="lp-btn small ghost" data-mode="signin">Back to sign in</button>' : '')
     );
     err.hidden = true;
   };
@@ -339,6 +344,16 @@ function wireForm(app, status, { onSignedIn, browserName }) {
     if (mode !== 'signin' && String(f.password || '').length < 10) { err.textContent = 'Password must be at least 10 characters'; err.hidden = false; return; }
     if (mode !== 'signin' && f.password !== f.password2) { err.textContent = 'Passwords do not match'; err.hidden = false; return; }
     submitBtn.disabled = true;
+    if (mode === 'reset') {
+      try {
+        await api('/api/password/reset', { method: 'POST', body: { username: uname, code: f.code, newPassword: f.password } });
+        mode = 'signin'; draw();
+        form.querySelector('[name=username]').value = uname;
+        form.querySelector('.form-sub').textContent = 'Password changed. Sign in with your new password.';
+      } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+      submitBtn.disabled = false;
+      return;
+    }
     try {
       const prev = JSON.parse(localStorage.getItem('ff_last_device') || 'null');
       const body = { username: uname, password: f.password, deviceName: browserName(), kind: 'web',

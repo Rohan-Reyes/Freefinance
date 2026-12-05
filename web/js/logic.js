@@ -1,7 +1,7 @@
 // Finance logic mirrored from the Android app (FinanceRepository, DAOs, DashboardViewModel,
 // CurrencyUtils, RecurrenceHelper, ForecastCashFlowUseCase) so both clients show the same numbers.
-import { store, SCHEMA } from './store.js?v=22';
-import { svg } from './icons.js?v=22';
+import { store, SCHEMA } from './store.js?v=23';
+import { svg } from './icons.js?v=23';
 
 // ---------------- currencies (CurrencyUtils) ----------------
 export const CURRENCIES = [

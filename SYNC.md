@@ -64,3 +64,14 @@ scheduled after a reboot).
 ```bash
 ./gradlew assembleDebug
 ```
+
+## Backups and recovery
+
+- `server/backup.py` runs nightly through `server/deploy/freefinance-backup.timer`. It keeps 14 daily and 8 Sunday backups in `~/freefinance-backups`.
+- `tools/pull-backups.ps1` copies them to a PC. Keep that folder out of cloud-synced locations, because backups contain card details.
+- To restore: stop `freefinance-sync`, move the current `freefinance.db*` aside, extract the archive into the data directory, then start the service.
+- Forgotten password: the owner creates a one-time code under Settings. If the owner is locked out, run `node server/admin-reset-code.js <username>` on the server.
+
+## Release signing
+
+Release APKs are signed by `tools/sign_release.sh` with a rotated key. The old key, new key, password and lineage file must all be backed up. Losing them means existing installs can no longer be updated.

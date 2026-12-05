@@ -60,6 +60,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS devices (
     device_no INTEGER PRIMARY KEY, name TEXT, kind TEXT, token_hash TEXT,
     created_at INTEGER NOT NULL, last_seen INTEGER, revoked INTEGER NOT NULL DEFAULT 0, user_id INTEGER);
+  CREATE TABLE IF NOT EXISTS password_resets (user_id INTEGER PRIMARY KEY, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL);
 `);
 fs.mkdirSync(DOWNLOAD_DIR, { recursive: true, mode: 0o755 });
 migrateToMultiUser();
@@ -133,6 +134,17 @@ const q = {
   fileCount: db.prepare('SELECT COUNT(*) n FROM file_owners WHERE user_id = ?'),
   revokeOthers: db.prepare('UPDATE devices SET revoked = 1, token_hash = NULL WHERE user_id = ? AND device_no != ?'),
   addFileOwner: db.prepare('INSERT OR IGNORE INTO file_owners(user_id, sha) VALUES(?, ?)'),
+  setReset: db.prepare('INSERT INTO password_resets(user_id, code_hash, expires_at) VALUES(?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at'),
+  getReset: db.prepare('SELECT * FROM password_resets WHERE user_id = ?'),
+  clearReset: db.prepare('DELETE FROM password_resets WHERE user_id = ?'),
+  revokeAll: db.prepare('UPDATE devices SET revoked = 1, token_hash = NULL WHERE user_id = ?'),
+  userFiles: db.prepare('SELECT sha FROM file_owners WHERE user_id = ?'),
+  fileOwnerCount: db.prepare('SELECT COUNT(*) n FROM file_owners WHERE sha = ?'),
+  delRecords: db.prepare('DELETE FROM records WHERE user_id = ?'),
+  delFileOwners: db.prepare('DELETE FROM file_owners WHERE user_id = ?'),
+  // Device rows stay (their numbers must never be reissued) but no longer point at the account.
+  detachDevices: db.prepare("UPDATE devices SET revoked = 1, token_hash = NULL, user_id = 0, name = 'Deleted' WHERE user_id = ?"),
+  delUser: db.prepare('DELETE FROM users WHERE id = ?'),
 };
 
 // ---------- helpers ----------
@@ -167,16 +179,18 @@ function setupCode() {
   return code;
 }
 
-// Small in-memory throttle: 10 failures / 15 min per client IP, and per username (keys "u:" + name).
+// Small in-memory throttle over 15 minutes: 10 failures per client IP. The per-username limit is far
+// higher, so one attacker's wrong guesses get that attacker blocked instead of locking the owner out.
+const USERNAME_FAILURE_LIMIT = 200;
 const failures = new Map();
 function clientIp(req) {
   return String(req.headers['cf-connecting-ip'] || (req.headers['x-forwarded-for'] || '').split(',')[0] || req.socket.remoteAddress || '').trim();
 }
-function throttled(ip) {
+function throttled(ip, limit = 10) {
   const f = failures.get(ip);
   if (!f) return false;
   if (Date.now() - f.first > 15 * 60e3) { failures.delete(ip); return false; }
-  return f.n >= 10;
+  return f.n >= limit;
 }
 function noteFailure(ip) {
   if (failures.size > 1000) {
@@ -307,7 +321,8 @@ async function api(req, res, url) {
     const code = inviteCode();
     if (!code || q.userCount.get().n === 0) throw new HttpError(403, 'Sign-up is closed');
     const given = String(b.inviteCode || '').trim().toUpperCase();
-    if (given.length !== code.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(code.toUpperCase()))) {
+    const givenBytes = Buffer.from(given), codeBytes = Buffer.from(code.toUpperCase());
+    if (givenBytes.length !== codeBytes.length || !crypto.timingSafeEqual(givenBytes, codeBytes)) {
       noteFailure(ip); throw new HttpError(403, 'Invalid invite code');
     }
     if (q.userCount.get().n >= MAX_USERS) throw new HttpError(403, 'This server is full');
@@ -347,7 +362,7 @@ async function api(req, res, url) {
     const b = await readJson(req);
     const uname = String(b.username || '').trim();
     const ukey = 'u:' + uname.toLowerCase();
-    if (throttled(ukey)) throw new HttpError(429, 'Too many attempts for this account, try again later');
+    if (throttled(ukey, USERNAME_FAILURE_LIMIT)) throw new HttpError(429, 'Too many attempts for this account, try again later');
     const user = q.getUser.get(uname);
     const ok = await verifyPassword(String(b.password || ''), user?.pass_hash);
     if (!user || !ok) {
@@ -356,6 +371,31 @@ async function api(req, res, url) {
     }
     failures.delete(ip); failures.delete(ukey);
     return send(res, 200, { username: user.username, ...issueDevice(b, user.id), serverTime: Date.now() });
+  }
+
+  // One-time code from the server owner: sets a new password and signs out every device.
+  if (p === '/api/password/reset' && req.method === 'POST') {
+    if (throttled(ip)) throw new HttpError(429, 'Too many attempts, try again later');
+    const b = await readJson(req);
+    const uname = String(b.username || '').trim();
+    const rkey = 'r:' + uname.toLowerCase();
+    if (throttled(rkey, 5)) throw new HttpError(429, 'Too many attempts for this account, ask for a new code later');
+    const newPassword = String(b.newPassword || '');
+    if (newPassword.length < 10) throw new HttpError(400, 'Password must be at least 10 characters');
+    const user = q.getUser.get(uname);
+    const reset = user ? q.getReset.get(user.id) : null;
+    const given = Buffer.from(sha256(String(b.code || '').trim().toUpperCase()));
+    const want = Buffer.from(reset?.code_hash || '0'.repeat(64));
+    if (!crypto.timingSafeEqual(given, want) || !reset || reset.expires_at < Date.now()) {
+      noteFailure(ip); noteFailure(rkey);
+      throw new HttpError(403, 'That code is wrong or has expired');
+    }
+    const hash = await hashPassword(newPassword);
+    q.setPass.run(hash, user.id);
+    q.clearReset.run(user.id);
+    q.revokeAll.run(user.id);
+    failures.delete(rkey); failures.delete('u:' + uname.toLowerCase());
+    return send(res, 200, { ok: true });
   }
 
   // ---- everything below requires a device token ----
@@ -392,17 +432,20 @@ async function api(req, res, url) {
     if (changes.length > 20000) throw new HttpError(413, 'Too many changes in one request');
     let applied = 0; const rejected = []; const invalid = [];
     let live = q.liveCount.get(uid).n;
+    // A device whose clock runs ahead must not outrank every later edit, so no change is dated after "now".
+    const nowTs = Date.now();
     db.exec('BEGIN IMMEDIATE');
     try {
       for (const c of changes) {
         if (!validChange(c)) { invalid.push({ tbl: c?.tbl, id: c?.id }); continue; }
         const json = c.deleted ? null : JSON.stringify(c.data);
         if (json && json.length > MAX_RECORD_BYTES) { invalid.push({ tbl: c.tbl, id: c.id }); continue; }
+        const ts = Math.min(c.ts, nowTs);
         const cur = q.getRecord.get(uid, c.tbl, c.id);
-        if (cur && cur.ts > c.ts) { rejected.push({ tbl: c.tbl, id: c.id }); continue; } // newer version already stored
+        if (cur && cur.ts > ts) { rejected.push({ tbl: c.tbl, id: c.id }); continue; } // newer version already stored
         if (!cur && !c.deleted && c.tbl !== 'prefs' && ++live > MAX_LIVE_RECORDS) throw new HttpError(507, 'Storage limit reached for this account');
         seqCounter += 1;
-        q.upsertRecord.run(uid, c.tbl, c.id, json, c.deleted ? 1 : 0, c.ts, seqCounter, dev.device_no);
+        q.upsertRecord.run(uid, c.tbl, c.id, json, c.deleted ? 1 : 0, ts, seqCounter, dev.device_no);
         applied++;
       }
       db.exec('COMMIT');
@@ -443,7 +486,7 @@ async function api(req, res, url) {
   }
 
   if (p === '/api/password' && req.method === 'POST') {
-    const ukey = 'u:' + me.username.toLowerCase();
+    const ukey = 'pw:' + me.id;
     if (throttled(ukey)) throw new HttpError(429, 'Too many attempts, try again later');
     const b = await readJson(req);
     if (!(await verifyPassword(String(b.currentPassword || ''), me.pass_hash))) { noteFailure(ukey); throw new HttpError(403, 'Current password is wrong'); }
@@ -452,6 +495,35 @@ async function api(req, res, url) {
     // A new password signs out every other device; they sign in again with the new password.
     const signedOut = q.revokeOthers.run(me.id, dev.device_no).changes;
     return send(res, 200, { ok: true, signedOut });
+  }
+
+  // Permanently removes the signed-in account, its records and any photos nobody else owns.
+  if (p === '/api/account/delete' && req.method === 'POST') {
+    if (isAdmin) throw new HttpError(409, 'The server owner account cannot be deleted');
+    const ukey = 'pw:' + me.id;
+    if (throttled(ukey)) throw new HttpError(429, 'Too many attempts, try again later');
+    const b = await readJson(req);
+    if (!(await verifyPassword(String(b.password || ''), me.pass_hash))) { noteFailure(ukey); throw new HttpError(403, 'Password is wrong'); }
+    const shas = q.userFiles.all(uid).map((r) => r.sha);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      q.delRecords.run(uid); q.delFileOwners.run(uid); q.clearReset.run(uid); q.detachDevices.run(uid); q.delUser.run(uid);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    for (const sha of shas) if (!q.fileOwnerCount.get(sha).n) fs.rmSync(path.join(FILES_DIR, sha), { force: true });
+    return send(res, 200, { ok: true });
+  }
+
+  // ---- admin: one-time password reset code for an account ----
+  if (p === '/api/admin/reset-code' && req.method === 'POST') {
+    if (!isAdmin) throw new HttpError(403, 'Only the server owner can create reset codes');
+    const b = await readJson(req);
+    const user = q.getUser.get(String(b.username || '').trim());
+    if (!user) throw new HttpError(404, 'No account with that username');
+    const resetCode = crypto.randomBytes(8).toString('hex').toUpperCase();
+    const expiresAt = Date.now() + 30 * 60e3;
+    q.setReset.run(user.id, sha256(resetCode), expiresAt);
+    return send(res, 200, { username: user.username, code: resetCode, expiresAt });
   }
 
   // ---- admin: invite code for sign-ups ----
@@ -472,7 +544,7 @@ async function api(req, res, url) {
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon',
-  '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.ttf': 'font/ttf',
+  '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8',
 };
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',

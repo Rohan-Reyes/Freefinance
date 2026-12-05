@@ -1,7 +1,7 @@
 // UI helpers: escaping, formatting, modals/forms, toasts, small SVG charts.
-import { symbol, base } from './logic.js?v=22';
-import { store } from './store.js?v=22';
-import { svg } from './icons.js?v=22';
+import { symbol, base } from './logic.js?v=23';
+import { store } from './store.js?v=23';
+import { svg } from './icons.js?v=23';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -10,10 +10,12 @@ export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&a
 const prefCache = new Map();
 export const viewPrefs = {
   get(k, d) {
+    // Privacy mode follows the account across devices once any device has set it.
+    if (k === 'hideMoney' && typeof store.prefs.hide_money === 'boolean') return store.prefs.hide_money;
     if (!prefCache.has(k)) { let v = null; try { const raw = localStorage.getItem('ff_view_' + k); v = raw == null ? null : JSON.parse(raw); } catch { v = null; } prefCache.set(k, v); }
     const v = prefCache.get(k); return v == null ? d : v;
   },
-  set(k, v) { prefCache.set(k, v); try { localStorage.setItem('ff_view_' + k, JSON.stringify(v)); } catch { /* ignore */ } },
+  set(k, v) { if (k === 'hideMoney') store.setPref('hide_money', !!v); prefCache.set(k, v); try { localStorage.setItem('ff_view_' + k, JSON.stringify(v)); } catch { /* ignore */ } },
 };
 
 export function money(amount, currency = base(), { sign = false, hideable = true } = {}) {

@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  server-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Server tests
+        run: node --test "server/test/*.test.js"
+      - name: Parse web modules
+        run: |
+          node --experimental-vm-modules --no-warnings -e "
+          const fs = require('fs'), vm = require('vm');
+          for (const f of fs.readdirSync('web/js')) if (f.endsWith('.js')) new vm.SourceTextModule(fs.readFileSync('web/js/' + f, 'utf8'), { identifier: f });
+          console.log('web modules parse');"
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.3.1
+      - name: Create a throwaway signing key for CI builds
+        run: keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 1 -dname "CN=CI"
+      - name: Unit tests
+        run: gradle testDebugUnitTest --no-daemon

@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.financetracker.bwxy"
     minSdk = 24
     targetSdk = 36
-    versionCode = 10
-    versionName = "1.3.8"
+    versionCode = 11
+    versionName = "1.3.9"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -1,0 +1,11 @@
+[Unit]
+Description=FreeFinance nightly data backup
+
+[Service]
+Type=oneshot
+User=rasp-pi
+Environment=FF_DATA_DIR=/home/rasp-pi/freefinance-data
+Environment=FF_BACKUP_DIR=/home/rasp-pi/freefinance-backups
+ExecStart=/usr/bin/python3 /home/rasp-pi/projects/Freefinance/server/backup.py
+Nice=10
+IOSchedulingClass=idle
