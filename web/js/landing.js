@@ -141,7 +141,7 @@ export async function renderLanding(app, { onSignedIn, browserName }) {
         <h2>Plan your month</h2>
         <label class="lp-field"><span>Monthly income</span><input id="lpIncome" type="number" inputmode="numeric" min="0" step="500" value="35000"></label>
         <div class="lp-presets" role="radiogroup" aria-label="Split">
-          ${[['50/30/20', 50, 30, 20], ['60/20/20', 60, 20, 20], ['70/20/10', 70, 20, 10]].map(([n, a1, b1, c1], i) => `<button type="button" role="radio" class="${i ? '' : 'on'}" data-split="${a1},${b1},${c1}">${n}</button>`).join('')}
+          ${[['50/30/20', 50, 30, 20], ['60/20/20', 60, 20, 20], ['70/20/10', 70, 20, 10]].map(([n, a1, b1, c1], i) => `<button type="button" role="radio" aria-checked="${i ? 'false' : 'true'}" class="${i ? '' : 'on'}" data-split="${a1},${b1},${c1}">${n}</button>`).join('')}
         </div>
       </div>
       <div class="lp-plan-out" id="lpPlanOut" aria-live="polite"></div>
@@ -262,7 +262,7 @@ function wireInteractions(root) {
   income.addEventListener('input', plan);
   root.querySelectorAll('.lp-presets button').forEach((b) => b.addEventListener('click', () => {
     split = b.dataset.split.split(',').map(Number);
-    root.querySelectorAll('.lp-presets button').forEach((x) => x.classList.toggle('on', x === b));
+    root.querySelectorAll('.lp-presets button').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
     plan();
   }));
   plan();
